@@ -98,7 +98,7 @@ The following settings are required to connect to the API.
 | ClientID               | The ClientId to connect to the Ysis API                                                   |
 | ClientSecret           | The ClientSecret to connect to the Ysis API                                               |
 | BaseUrl                | The URL to the Ysis environment. Example: https://company.acceptatie2.ysis.nl             |
-| AuthUrl                | The Ysis authentication environment (dropdown). Must match the environment in BaseUrl     |
+| AuthUrl                | The authentication URL to the Ysis environment. Example: https://auth.acceptatie2.ysis.nl |
 | MappingFile            | The mapping between function and discipline                                               |
 | UpdateUsernameOnDelete | Update username to the YsisIntials when archiving Ysis account                            |
 

@@ -33,26 +33,13 @@
   },
   {
     "key": "AuthUrl",
-    "type": "select",
-    "defaultValue": "",
+    "type": "input",
+    "defaultValue": "https://auth.acceptatie1.ysis.nl",
     "templateOptions": {
-      "label": "Environment (authentication)",
-      "description": "The Ysis authentication environment. Must match the environment in BaseUrl.",
-      "required": true,
-      "options": [
-        {
-          "value": "https://auth.ysis.nl",
-          "label": "Production"
-        },
-        {
-          "value": "https://auth.acceptatie2.ysis.nl",
-          "label": "Acceptance"
-        },
-        {
-          "value": "https://auth.acceptatie1.ysis.nl",
-          "label": "Testing (integration partners)"
-        }
-      ]
+      "placeholder": "https://auth.acceptatie1.ysis.nl",
+      "label": "AuthUrl",
+      "description": "The URL to the Ysis authentication service.",
+      "required": true
     }
   },
   {

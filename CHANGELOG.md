@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file. The format 
 > The authentication is migrated from CAS to Auth0.
 
 ### Added
-- `AuthUrl` configuration setting to select the Ysis authentication environment
+- `AuthUrl` configuration setting for the Ysis authentication URL
 - Migration guide
 
 ### Changed
