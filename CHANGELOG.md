@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com), and this project adheres to [Semantic Versioning](https://semver.org).
 
+## [3.0.0] - 17-12-2026
+
+> [!WARNING]
+> **Version 3.0.0 introduces a breaking change in the authentication method with Ysis.**  
+> The authentication is migrated from CAS to Auth0.
+
+### Added
+- `AuthUrl` configuration setting for the Ysis authentication URL
+- Migration guide
+
+### Changed
+- New SCIM Authentication Method: tokens are requested from `/oauth/token` on `AuthUrl` with the audience `gerimedica-ext`
+
+### Fixed
+- Uniqueness error detection in create also matches the `ysisInitials` message text used before Ysis 1.16
+
 ## [2.1.1] - 14-08-2026
 
 ### Fixed
