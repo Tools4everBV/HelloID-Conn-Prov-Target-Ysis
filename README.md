@@ -98,7 +98,7 @@ The following settings are required to connect to the API.
 | ClientID               | The ClientId to connect to the Ysis API                                                   |
 | ClientSecret           | The ClientSecret to connect to the Ysis API                                               |
 | BaseUrl                | The URL to the Ysis environment. Example: https://company.acceptatie2.ysis.nl             |
-| AuthUrl                | The authentication URL to the Ysis environment. Example: https://auth.acceptatie1.ysis.nl |
+| AuthUrl                | The Ysis authentication environment (dropdown). Must match the environment in BaseUrl     |
 | MappingFile            | The mapping between function and discipline                                               |
 | UpdateUsernameOnDelete | Update username to the YsisIntials when archiving Ysis account                            |
 
@@ -192,7 +192,7 @@ The HelloID connector uses the API endpoints listed in the table below.
 
 | Endpoint                 | Method                 | Description                                                                     |
 | ------------------------ | ---------------------- | ------------------------------------------------------------------------------- |
-| /cas/oauth/token         | POST                   | Generate an authorization token                                                 |
+| /oauth/token             | POST                   | Generate an authorization token (relative to `AuthUrl`)                         |
 | /gm/api/um/scim/v2/users | GET, POST, PUT, DELETE | Search, create, update an account; assign or remove modules or roles to account |
 | /gm/api/um/scim/v2/roles | GET                    | Get role data; default roles and custom roles                                   |
 

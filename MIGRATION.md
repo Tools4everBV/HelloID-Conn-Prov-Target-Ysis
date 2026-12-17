@@ -32,13 +32,26 @@ Add the following configuration object to the custom connector configuration:
 ```json
 {
   "key": "AuthUrl",
-  "type": "input",
-  "defaultValue": "https://auth.acceptatie1.ysis.nl",
+  "type": "select",
+  "defaultValue": "",
   "templateOptions": {
-    "placeholder": "https://auth.acceptatie1.ysis.nl",
-    "label": "AuthUrl",
-    "description": "The URL to the Ysis authentication service.",
-    "required": true
+    "label": "Environment (authentication)",
+    "description": "The Ysis authentication environment. Must match the environment in BaseUrl.",
+    "required": true,
+    "options": [
+      {
+        "value": "https://auth.ysis.nl",
+        "label": "Production"
+      },
+      {
+        "value": "https://auth.acceptatie2.ysis.nl",
+        "label": "Acceptance"
+      },
+      {
+        "value": "https://auth.acceptatie1.ysis.nl",
+        "label": "Testing (integration partners)"
+      }
+    ]
   }
 }
 ```
@@ -57,15 +70,15 @@ Add the following configuration object to the custom connector configuration:
 
 - `ClientID` becomes the OAuth Client ID received from Gerimedica
 - `ClientSecret` becomes the new OAuth secret received from Gerimedica
-- `AuthUrl` must be configured
+- `AuthUrl` must be set by selecting the environment. It must match the environment in `BaseUrl`
 
 ### Acceptance
 
 ```text
-https://auth.acceptatie1.ysis.nl
+https://auth.acceptatie2.ysis.nl
 ```
 
-### Production (expected)
+### Production
 
 ```text
 https://auth.ysis.nl
