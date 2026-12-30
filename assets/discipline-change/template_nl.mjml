@@ -1,0 +1,55 @@
+<mjml>
+  <mj-body background-color="#E7E7E7">
+    <mj-section>
+      <mj-column> 
+      </mj-column>
+    </mj-section>
+    <mj-section background-color="#4a8fca" padding-top="0" padding-bottom="0">
+      <mj-column width="25%">
+        <mj-image src="https://customer.helloid.com/appearance/companyicon" width="50px" height="50px">
+        </mj-image>
+      </mj-column>
+      <mj-column width="75%">
+        <mj-text font-family="Arial, Helvetica, sans-serif" font-size="14px" color="#FFFFFF" padding-top="25px" padding-bottom="25px">
+          <b>Ysis-account - Disciplinewijziging
+            <br/>
+          </b>
+        </mj-text>
+      </mj-column>
+    </mj-section>
+    <mj-section background-color="#FFFFFF">
+      <mj-column>
+        <mj-text>Beste HelloID-beheerder, 
+          <br/>
+          <br/> Het account van medewerker {{person.displayName}} is bijgewerkt. De volgende wijziging is gevonden:
+          <br/>
+          <br/>Personeelsnummer: {{person.externalId}}
+          <br/>Nieuwe discipline: {{ Data.Discipline || "" }}
+          <br/>Oude discipline: {{ PreviousData.Discipline || "" }}
+          <br/>
+          <br/>
+          <p>De overige gegevens zijn bijgewerkt in Ysis, maar de discipline van een bestaand account kan niet worden gewijzigd. Voer daarom de volgende acties uit, zodat er een nieuw account wordt aangemaakt:
+          </p>
+          <ul>
+            <li>Archiveer de huidige gebruiker in Ysis en maak het personeelsnummer en de gebruikersnaam van deze gebruiker leeg, of vervang ze.
+            </li>
+            <li>Voer in HelloID een unmanage uit op het Ysis-account van de medewerker.
+            </li>
+            <li>Voer een evaluatie en enforcement uit.
+            </li>
+            <li>Er wordt automatisch een nieuw Ysis-account met de nieuwe discipline aangemaakt.
+            </li>
+            <li>De juiste modules en rollen worden aan het nieuwe account toegekend.
+            </li>
+          </ul>
+        </mj-text>
+      </mj-column>
+    </mj-section>
+    <mj-section background-color="#ffffff">
+      <mj-column>
+        <mj-text align="center" font-family="Arial, Helvetica, sans-serif" font-size="12px" color="#999999">Dit is een automatisch gegenereerd bericht. 
+        </mj-text>
+      </mj-column>
+    </mj-section>
+  </mj-body>
+</mjml>

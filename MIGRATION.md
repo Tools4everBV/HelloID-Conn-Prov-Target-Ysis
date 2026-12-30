@@ -33,11 +33,11 @@ Add the following configuration object to the custom connector configuration:
 {
   "key": "AuthUrl",
   "type": "input",
-  "defaultValue": "https://auth.acceptatie1.ysis.nl",
+  "defaultValue": "https://auth.ysis.nl",
   "templateOptions": {
-    "placeholder": "https://auth.acceptatie1.ysis.nl",
+    "placeholder": "https://auth.ysis.nl",
     "label": "AuthUrl",
-    "description": "The URL to the Ysis authentication service.",
+    "description": "The URL to the Ysis authentication service. Acceptance: https://auth.acceptatie2.ysis.nl. Test: https://auth.acceptatie1.ysis.nl",
     "required": true
   }
 }
@@ -60,6 +60,12 @@ Add the following configuration object to the custom connector configuration:
 - `AuthUrl` must be configured
 
 ### Acceptance
+
+```text
+https://auth.acceptatie2.ysis.nl
+```
+
+### Test
 
 ```text
 https://auth.acceptatie1.ysis.nl
@@ -113,6 +119,61 @@ $splatRequestToken = @{
 
 $responseAccessToken = Invoke-RestMethod @splatRequestToken -Verbose:$false
 ```
+
+---
+
+# 4. Update the Uniqueness Check in `create.ps1`
+
+This change is separate from the authentication, but is required as well. Do not skip it when only the OAuth token request is migrated in an existing (customized) connector.
+
+As of SCIM API version 1.16, Ysis returns a different error message when the Ysis initials are in use by an **archived** account:
+
+```text
+Cannot create user: ysisInitials 'X' matches an archived user whose userName is 'Y', ...
+```
+
+Connector versions up to and including 2.1.0 only recognize the old message (`A user with the 'ysisInitials'`). With these versions the iteration of the Ysis initials stops at an archived account and the _create_ action fails.
+
+| Connector version    | Action                                               |
+| -------------------- | ---------------------------------------------------- |
+| 2.1.0 and lower      | Replace the condition in `create.ps1`                |
+| 2.1.1                | Already matches on `type: uniqueness`, no action     |
+| 3.0.0                | Already contains the new condition, no action        |
+| 4.0.0 and higher     | Not applicable, uses the uniqueness check script     |
+
+## Old Implementation (2.1.0 and lower)
+
+```powershell
+if ($_.Exception.Response.StatusCode -eq 'Conflict' -and $($errorObj.FriendlyMessage) -match "A user with the 'ysisInitials'") {
+```
+
+## New Implementation
+
+```powershell
+if ($_.Exception.Response.StatusCode -eq 'Conflict' -and (
+        $errorObj.FriendlyMessage -match "type: uniqueness" -or           # Ysis 1.16+ (archived user) and newer messages with scimType
+        $errorObj.FriendlyMessage -match "A user with the 'ysisInitials'" # Ysis before 1.16, message text only
+    )) {
+```
+
+The text `type: uniqueness` is added by the function `Resolve-YsisError`. Check that this function in your `create.ps1` adds the `scimType` to the `FriendlyMessage`, otherwise the new condition does not match. The code can differ slightly per version, for example:
+
+```powershell
+if ($errorDetailsObject.PSObject.Properties.Name -contains 'scimType') {
+    $httpErrorObj.ErrorDetails = "Message: $($errorDetailsObject.detail), type: $($errorDetailsObject.scimType)"
+    $httpErrorObj.FriendlyMessage = "$($errorDetailsObject.detail), type: $($errorDetailsObject.scimType)"
+}
+```
+
+## Enable `UpdateUsernameOnDelete`
+
+> [!WARNING]
+> As of SCIM API version 1.16, Ysis reactivates an archived account when the username, the Ysis initials and the discipline of a create request match that account. When `UpdateUsernameOnDelete` is disabled (default), an archived account keeps its username. If that username is reused for another person, the iteration of the Ysis initials can end up at the initials of the archived account. The new person then receives the archived account of someone else, while HelloID reports that the account is created.
+
+This applies to connector versions up to and including 3.0.0:
+
+- Enable `UpdateUsernameOnDelete` in the connector configuration. The username is then changed to the Ysis initials before the account is archived, so the old username can be reused safely. Versions 2.0.0 and 2.0.1 do not have this option, upgrade these versions first.
+- Accounts that were archived while this option was disabled keep the risk. Do not reuse the username of these accounts for another person.
 
 ---
 
@@ -185,5 +246,8 @@ audience = gerimedica-ext
 - [ ] OAuth token requests updated to `/oauth/token`
 - [ ] `audience = gerimedica-ext` added
 - [ ] All Ysis scripts updated
+- [ ] Uniqueness check in `create.ps1` updated (connector version 2.1.0 and lower)
+- [ ] Create tested with Ysis initials that are in use by an archived account
+- [ ] `UpdateUsernameOnDelete` enabled (connector version 3.0.0 and lower)
 - [ ] Acceptance environment tested successfully
 - [ ] Production configuration validated

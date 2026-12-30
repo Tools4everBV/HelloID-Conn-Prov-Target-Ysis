@@ -1,16 +1,39 @@
-#################################################
+########################################
 # HelloID-Conn-Prov-Target-Ysis-Update
 # PowerShell V2
-#################################################
-
-$disciplineSearchField = "JobTitleId"
-
-# AccountReference must have a value
-$outputContext.AccountReference = $actionContext.References.Account
+########################################
 
 # Enable TLS1.2
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
+## Configuration
+# Primary Contract Calculation foreach employment
+$sortableEndDate = { if ([string]::IsNullOrEmpty($_.EndDate)) { [datetime]::MaxValue } else { $_.EndDate } }
+
+$firstProperty = @{ Expression = { $_.ComputedIsActive }; Descending = $true }
+$secondProperty = @{ Expression = { $_.Details.Fte }; Descending = $true }
+$thirdProperty = @{ Expression = { $_.Details.HoursPerWeek }; Descending = $true }
+$fourthProperty = @{ Expression = { $_.Details.Sequence }; Descending = $true }
+$fifthProperty = @{ Expression = $sortableEndDate ; Descending = $true }
+$sixthProperty = @{ Expression = { $_.StartDate }; Descending = $false }
+$seventhProperty = @{ Expression = { $_.ExternalId }; Descending = $false }
+
+# Priority Calculation Order (High priority -> Low priority)
+$splatSortObject = @{
+    Property = @(
+        $firstProperty,
+        $secondProperty,
+        $thirdProperty,
+        $fourthProperty,
+        $fifthProperty,
+        $sixthProperty,
+        $seventhProperty)
+}
+
+$disciplineSearchField = "JobTitleId" # fieldname in CSV
+$disciplineSearchValueKey = { $_.Title.ExternalId }
+
+#region functions
 function Resolve-YsisError {
     [CmdletBinding()]
     param (
@@ -53,288 +76,339 @@ function Resolve-YsisError {
     }
 }
 
+function ConvertTo-YsisAccountPatch {
+    # Converts the HelloID account object to a Ysis (SCIM) PatchOp body, used for PATCH
+    # Only an operation is added for each field that is present on the HelloID account object
+    # CurrentAccount (HelloID account object) is optional and used for values that must be sent along, like the other phone number
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [object]
+        $Account,
+
+        [object]
+        $CurrentAccount
+    )
+    process {
+        $providedFields = @($Account.PSObject.Properties.Name)
+
+        # HelloID field = SCIM path
+        $pathMapping = [ordered]@{
+            UserName             = 'userName'
+            Active               = 'active'
+            GivenName            = 'name.givenName'
+            FamilyName           = 'name.familyName'
+            Infix                = 'name.infix'
+            Gender               = 'gender'
+            exportTimelineEvents = 'exportTimelineEvents'
+            YsisInitials         = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:ysisInitials'
+            Discipline           = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:discipline'
+            AgbCode              = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:agbCode'
+            Initials             = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:initials'
+            BigNumber            = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:bigNumber'
+            Position             = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:position'
+            EmployeeNumber       = 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber'
+            Password             = 'password'
+        }
+
+        $operations = [System.Collections.Generic.List[object]]::new()
+        foreach ($field in $pathMapping.Keys) {
+            if ($providedFields -contains $field) {
+                $operations.Add([PSCustomObject]@{
+                        op    = 'replace'
+                        path  = $pathMapping[$field]
+                        value = $Account.$field
+                    })
+            }
+        }
+
+        if ($providedFields -contains 'Email') {
+            $operations.Add([PSCustomObject]@{
+                    op    = 'replace'
+                    path  = 'emails'
+                    value = @(
+                        [PSCustomObject]@{
+                            value   = $Account.Email
+                            type    = 'work'
+                            primary = $true
+                        }
+                    )
+                })
+        }
+
+        # phoneNumbers is replaced as a whole, so both phone numbers are always sent
+        # A phone number that is not provided is taken from the current account
+        if ($providedFields -contains 'WorkPhone' -or $providedFields -contains 'MobilePhone') {
+            $workPhone = $CurrentAccount.WorkPhone
+            if ($providedFields -contains 'WorkPhone') {
+                $workPhone = $Account.WorkPhone
+            }
+            $mobilePhone = $CurrentAccount.MobilePhone
+            if ($providedFields -contains 'MobilePhone') {
+                $mobilePhone = $Account.MobilePhone
+            }
+
+            $operations.Add([PSCustomObject]@{
+                    op    = 'replace'
+                    path  = 'phoneNumbers'
+                    value = @(
+                        [PSCustomObject]@{
+                            value = $workPhone
+                            type  = 'work'
+                        },
+                        [PSCustomObject]@{
+                            value = $mobilePhone
+                            type  = 'mobile'
+                        }
+                    )
+                })
+        }
+
+        $patchBody = [PSCustomObject]@{
+            schemas    = @('urn:ietf:params:scim:api:messages:2.0:PatchOp')
+            Operations = $operations.ToArray()
+        }
+
+        Write-Output $patchBody
+    }
+}
+
+function ConvertTo-HelloIDAccount {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [object]
+        $YsisAccount
+    )
+    process {
+        $helloIDAccount = [PSCustomObject]@{
+            id                   = $YsisAccount.id
+            UserName             = $YsisAccount.userName
+            Active               = $YsisAccount.active
+            GivenName            = $YsisAccount.name.givenName
+            FamilyName           = $YsisAccount.name.familyName
+            Infix                = $YsisAccount.name.infix
+            Gender               = $YsisAccount.gender
+            Email                = ($YsisAccount.emails | Select-Object -First 1).value
+            WorkPhone            = ($YsisAccount.phoneNumbers | Where-Object { $_.type -eq 'work' } | Select-Object -First 1).value
+            MobilePhone          = ($YsisAccount.phoneNumbers | Where-Object { $_.type -eq 'mobile' } | Select-Object -First 1).value
+            # Returned as the text TRUE or FALSE, equal to the value in the field mapping
+            exportTimelineEvents = if ($null -ne $YsisAccount.exportTimelineEvents) { "$($YsisAccount.exportTimelineEvents)".ToUpper() } else { $null }
+            YsisInitials         = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials
+            Discipline           = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.discipline
+            AgbCode              = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.agbCode
+            Initials             = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.initials
+            BigNumber            = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.bigNumber
+            Position             = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.position
+            Archived             = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.archived
+            EmployeeNumber       = $YsisAccount.'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'.employeeNumber
+        }
+
+        Write-Output $helloIDAccount
+    }
+}
+#endregion functions
+
+
 try {
-    # Create account object from mapped data and set the correct account reference
-    $account = $actionContext.Data
+    # Initial Assignments
+    $outputContext.AccountReference = $actionContext.References.Account
 
-    if (-not($account.PSObject.Properties.Name -Contains 'Discipline')) {
-        $account | Add-Member -NotePropertyName 'Discipline' -NotePropertyValue $null -Force
-    }
-    if (-not($account.PSObject.Properties.Name -Contains 'AgbCode')) {
-        $account | Add-Member -NotePropertyName 'AgbCode' -NotePropertyValue $null -Force
-    }
-    if (-not($account.PSObject.Properties.Name -Contains 'BigNumber')) {
-        $account | Add-Member -NotePropertyName 'BigNumber' -NotePropertyValue $null -Force
-    }
-    if (-not($account.PSObject.Properties.Name -Contains 'WorkPhone')) {
-        $account | Add-Member -NotePropertyName 'WorkPhone' -NotePropertyValue $null -Force
-    }
-    if (-not($account.PSObject.Properties.Name -Contains 'MobilePhone')) {
-        $account | Add-Member -NotePropertyName 'MobilePhone' -NotePropertyValue $null -Force
-    }
-    if (-not($account.PSObject.Properties.Name -Contains 'exportTimelineEvents')) {
-        $account | Add-Member -NotePropertyName 'exportTimelineEvents' -NotePropertyValue $null -Force
-    }
-    if (-not($account.PSObject.Properties.Name -Contains 'YsisInitials')) {
-        $account | Add-Member -NotePropertyName 'YsisInitials' -NotePropertyValue $null -Force
-    }
-
-    # Remove ID field because only used for export data
-    if ($account.PSObject.Properties.Name -Contains 'id') {
-        $account.PSObject.Properties.Remove('id')
-    }
-
-    # Verify if [aRef] has a value
+    $actionMessage = 'verifying account reference'
     if ([string]::IsNullOrEmpty($($actionContext.References.Account))) {
         throw 'The account reference could not be found'
     }
 
-    # Requesting authorization token
+    $actionMessage = 'determining primary contract'
+    [array]$desiredContracts = $personContext.Person.Contracts | Where-Object { $_.Context.InConditions -eq $true -or $actionContext.DryRun -eq $true }
+    if ($desiredContracts.Count -lt 1) {
+        throw "No contracts are in scope for person [$($personContext.Person.DisplayName)]"
+    }
+    $primaryContract = $desiredContracts | Sort-Object @splatSortObject | Select-Object -First 1
+    
+    # Change primary title name to script calculated title name (only when Position is mapped)
+    if ($actionContext.Data.PSObject.Properties.Name -contains 'Position') {
+        $actionContext.Data.Position = $primaryContract.Title.Name
+    }
+
+    $actionMessage = 'retrieving discipline mapping'
+    $disciplineSearchValue = ($primaryContract | Select-Object $disciplineSearchValueKey).$disciplineSearchValueKey
+    $mapping = Import-Csv "$($actionContext.Configuration.MappingFile)" -Delimiter ";" -Encoding Default
+    [array]$mappedObject = $mapping | Where-Object { $_.$disciplineSearchField -eq $disciplineSearchValue }
+
+    if ($mappedObject.Count -eq 0) {
+        throw "No entry found in discipline mapping for title [$($primaryContract.Title.Name)] with externalId [$disciplineSearchValue]"
+    }
+    if ($mappedObject.Count -gt 1) {
+        throw "Multiple entries found in discipline mapping for title [$($primaryContract.Title.Name)] with externalId [$disciplineSearchValue]: [$($mappedObject.Discipline -join ', ')]"
+    }
+    # Discipline is immutable in Ysis, the mapped discipline is only returned to $outputContext.Data to detect a difference with $outputContext.PreviousData
+    $mappedDiscipline = $mappedObject[0].Discipline
+
+    $actionMessage = 'retrieving access token'
     $splatRequestToken = @{
-        Uri    = "$($actionContext.Configuration.AuthUrl)/oauth/token"
-        Method = 'POST'
-        Body   = @{
+        Uri         = "$($actionContext.Configuration.AuthUrl)/oauth/token"
+        Method      = 'POST'
+        Body        = @{
             client_id     = $($actionContext.Configuration.ClientID)
             client_secret = $($actionContext.Configuration.ClientSecret)
             scope         = 'scim'
             grant_type    = 'client_credentials'
             audience      = 'gerimedica-ext'
         }
+        Verbose     = $false
+        ErrorAction = "Stop"
     }
-
-    $responseAccessToken = Invoke-RestMethod @splatRequestToken -Verbose:$false
+    $responseAccessToken = Invoke-RestMethod @splatRequestToken
 
     $headers = [System.Collections.Generic.Dictionary[string, string]]::new()
     $headers.Add('Authorization', "Bearer $($responseAccessToken.access_token)")
     $headers.Add('Accept', 'application/json; charset=utf-8')
     $headers.Add('Content-Type', 'application/json')
 
-    Write-Information "Verifying if Ysis account for [$($personContext.Person.DisplayName)] exists"
+    $actionMessage = "querying Ysis account with accountReference [$($actionContext.References.Account)]"
+    $splatParams = @{
+        Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v3/users/$($actionContext.References.Account)"
+        Method      = 'GET'
+        Headers     = $headers
+        ContentType = 'application/json'
+        Verbose     = $false
+        ErrorAction = "Stop"
+    }
     try {
-        $splatParams = @{
-            Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v2/users/$($actionContext.References.Account)"
-            Headers     = $headers
-            ContentType = 'application/scim+json;charset=UTF-8'
-        }
-        $currentAccount = Invoke-RestMethod @splatParams -Verbose:$false
+        $correlatedAccount = Invoke-RestMethod @splatParams
     }
     catch {
         if ($_.Exception.Response.StatusCode -eq 404) {
-            Write-Warning "Ysis account for [$($personContext.Person.DisplayName)] could not be found by accountreference [$($actionContext.References.Account)] and is possibly deleted. To create or correlate a new account, unmanage the account entitlement and rerun an enforcement"
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Action  = "UpdateAccount"
-                    Message = "Ysis account for [$($personContext.Person.DisplayName)] could not be found by accountreference [$($actionContext.References.Account)] and is possibly deleted"
-                    IsError = $true
-                })
-            throw "AccountNotFound"
-        }
-        throw $_
-    }
-
-    $sortableEndDate = { if ([string]::IsNullOrEmpty($_.EndDate)) { [datetime]::MaxValue } else { $_.EndDate } }
-
-    # Primary Contract Calculation foreach employment
-    $firstProperty = @{ Expression = { $_.Details.Fte }; Descending = $true }
-    $secondProperty = @{ Expression = { $_.Details.HoursPerWeek }; Descending = $true }
-    $thirdProperty = @{ Expression = { $_.Details.Sequence }; Descending = $true }
-    $fourthProperty = @{ Expression = { $sortableEndDate }; Descending = $true }
-    $fifthProperty = @{ Expression = { $_.StartDate }; Descending = $false }
-    $sixthProperty = @{ Expression = { $_.ExternalId }; Descending = $false }
-
-    # Priority Calculation Order (High priority -> Low priority)
-    $splatSortObject = @{
-        Property = @(
-            $firstProperty,
-            $secondProperty,
-            $thirdProperty,
-            $fourthProperty,
-            $fifthProperty,
-            $sixthProperty)
-    }
-
-    [array]$desiredContracts = $personContext.Person.Contracts | Where-Object { $_.Context.InConditions -eq $true -or $actionContext.DryRun -eq $true }
-
-    if ($desiredContracts.length -lt 1) {
-        # no contracts in scope found
-        throw 'No Contracts in scope [InConditions] found!'
-    }
-    else {
-        # multiple contracts in scope found
-        $primaryContract = $desiredContracts | Sort-Object @splatSortObject | Select-Object -First 1
-        $disciplineSearchValue = $primaryContract.Title.ExternalId
-        $account.Position = $primaryContract.Title.Name
-    }
-
-    # set dynamic values
-    $mapping = Import-Csv "$($actionContext.Configuration.MappingFile)" -Delimiter ";" -Encoding Default
-
-    Write-Information "searching for value $($disciplineSearchValue) in field : $($disciplineSearchField)"
-    $mappedObject = $mapping | Where-Object { $_.$disciplineSearchField -eq $disciplineSearchValue }
-    $account.Discipline = $mappedObject.Discipline
-
-    # Ysis-initials are mandatory but immutable, so set Ysis-Initials to existing
-    $account.YsisInitials = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials
-
-    $previousAccount = [PSCustomObject]@{
-        AgbCode              = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.agbCode
-        BigNumber            = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.bigNumber
-        Discipline           = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.discipline
-        YsisInitials         = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials
-        Email                = $currentAccount.Emails.Value
-        Gender               = $currentAccount.gender
-        FamilyName           = $currentAccount.name.familyName
-        GivenName            = $currentAccount.name.givenName
-        Infix                = $currentAccount.name.infix
-        Initials             = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.initials
-        EmployeeNumber       = $currentAccount.'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'.employeeNumber
-        Position             = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.position
-        MobilePhone          = ($($currentAccount.phoneNumbers) | Where-Object Type -eq 'mobile').value
-        WorkPhone            = ($($currentAccount.phoneNumbers) | Where-Object Type -eq 'work').value
-        UserName             = $currentAccount.userName
-        exportTimelineEvents = $currentAccount.exportTimelineEvents
-    }
-
-    # Extra logic needs to be implemented when the username needs to be renamed when updating
-    # Set Username to existing if it already exists (case-sensitive in Ysis)
-    # if ($account.userName -ieq $currentAccount.userName) {
-    #     $account.userName = $currentAccount.userName
-    # }
-    $account.userName = $currentAccount.userName # Do not rename the username
-
-    # Ysis account model mapping    # Discipline is immutable, so set Discipline to existing. When discipline is changed, notification will be send.
-    $ysisAccount = [PSCustomObject]@{
-        schemas                                                      = @('urn:ietf:params:scim:schemas:core:2.0:User', 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User', 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User')
-        userName                                                     = $account.UserName
-        name                                                         = [PSCustomObject]@{
-            familyName = $account.FamilyName
-            givenName  = $account.GivenName
-            infix      = $account.Infix
-        }
-        active                                                       = $currentAccount.active
-        gender                                                       = $account.Gender
-        exportTimelineEvents                                         = $currentAccount.exportTimelineEvents
-        emails                                                       = @(
-            [PSCustomObject]@{
-                value = $account.Email # Use value from mapping
-                #value = $currentAccount.Emails.Value # Use current value in Ysis
-            }
-        )
-        phoneNumbers                                                 = @(
-            [PSCustomObject]@{
-                type  = 'work'
-                #value = $account.WorkPhone # Use value from mapping
-                value = (($currentAccount.phoneNumbers) | where-object  type -eq "work").value # Use current value in Ysis
-            },
-            [PSCustomObject]@{
-                type  = 'mobile'
-                #value = $account.MobilePhone # Use value from mapping
-                value = (($currentAccount.phoneNumbers) | where-object  type -eq "mobile").value # Use current value in Ysis
-            }
-        )
-        roles                                                        = $currentAccount.roles
-        entitlements                                                 = $currentAccount.entitlements
-        'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'       = [PSCustomObject]@{
-            ysisInitials = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials
-            discipline   = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.discipline
-            #agbCode      = $account.AgbCode # Use value from mapping
-            agbCode      = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.agbCode # Use current value in Ysis
-            initials     = $account.Initials
-            #bigNumber    = $account.BigNumber # Use value from mapping
-            bigNumber    = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.bigNumber # Use current value in Ysis
-            position     = $account.Position
-            modules      = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.modules
-        }
-        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User" = [PSCustomObject]@{
-            employeeNumber = $account.EmployeeNumber
-        }
-    }
-
-    if ([string]::IsNullOrEmpty($account.Discipline)) {
-        Write-Warning "Discipline mapping not found for [$($account.Position)] [$disciplineSearchValue]"
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "UpdateAccount"
-                Message = "Failed to update account [$($account.UserName)]: No entry found in discipline mapping for title [$($account.Position)] with externalId [$disciplineSearchValue]"
-                IsError = $true
-            })
-    }
-
-    if ($mappedObject.Count -gt 1) {
-        Write-Warning "Multiple discipline-mappings found for [$($account.Position)] [$disciplineSearchValue]"
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "UpdateAccount"
-                Message = "Failed to update account [$($account.UserName)]: Multiple entries found in discipline mapping for title [$($account.Position)] with externalId [$disciplineSearchValue]: [$($mappedObject.Discipline -join ", ")]"
-                IsError = $true
-            })
-    }
-    if ($outputContext.AuditLogs.isError -contains $true) {
-        Throw "Error(s) occured while looking up required values"
-    }
-
-    # Calculate changes between current data and provided data
-    $splatCompareProperties = @{
-        ReferenceObject  = @($previousAccount.PSObject.Properties) # Only select the properties to update
-        DifferenceObject = @($account.PSObject.Properties) # Only select the properties to update
-    }
-    $changedProperties = $null
-    $changedProperties = (Compare-Object @splatCompareProperties -PassThru)
-    $newProperties = $changedProperties.Where( { $_.SideIndicator -eq '=>' })
-
-    if (($newProperties | Measure-Object).Count -ge 1) {
-        Write-Information "Updating Ysis account with accountReference: [$($actionContext.References.Account)]"
-        $splatUpdateUserParams = @{
-            Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v2/users/$($actionContext.References.Account)"
-            Headers     = $headers
-            Method      = 'PUT'
-            Body        = $ysisaccount | ConvertTo-Json
-            ContentType = 'application/scim+json;charset=UTF-8'
-        }
-        if (-not($actionContext.DryRun -eq $true)) {
-            $null = Invoke-RestMethod @splatUpdateUserParams -Verbose:$false
+            $correlatedAccount = $null
         }
         else {
-            Write-Warning "[DryRun] Will send: $($splatCreateUserParams.Body)"
+            throw $_
+        }
+    }
+
+    Write-Information "Queried Ysis account with accountReference [$($actionContext.References.Account)]. Result: $($correlatedAccount | ConvertTo-Json)"
+
+    # Always compare the account against the current account in target system
+    $actionMessage = 'calculating lifecycle process'
+    if ($null -ne $correlatedAccount) {
+        $correlatedAccount = ConvertTo-HelloIDAccount -YsisAccount $correlatedAccount
+        if (($outputContext.Data.PSObject.Properties | Measure-Object).Count -gt 0) {
+            $outputContext.PreviousData = $correlatedAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
         }
 
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "UpdateAccount"
-                Message = "Account with Ysis Initials [$($account.ysisInitials)] and username [$($account.UserName)] updated"
-                IsError = $false
-            })
+        $splatCompareProperties = @{
+            ReferenceObject  = @($correlatedAccount.PSObject.Properties)
+            DifferenceObject = @($actionContext.Data.PSObject.Properties)
+        }
+        # A field that is empty in both Ysis and HelloID is not a change. Ysis returns $null and HelloID an empty string, Compare-Object sees this as different
+        $propertiesChanged = Compare-Object @splatCompareProperties -CaseSensitive -PassThru | Where-Object {
+            $_.SideIndicator -eq '=>' -and
+            -not ([string]::IsNullOrEmpty($_.Value) -and [string]::IsNullOrEmpty($correlatedAccount.$($_.Name)))
+        }
+        if ($propertiesChanged) {
+            $lifecycleProcess = 'UpdateAccount'
+        }
+        else {
+            $lifecycleProcess = 'NoChanges'
+        }
     }
     else {
-        Write-Information "No Updates for Ysis account with username [$($account.userName)] and accountReference [$($actionContext.References.Account)]"
+        $lifecycleProcess = 'NotFound'
+    }
+
+    Write-Information "Calculated lifecycle process is [$lifecycleProcess]"
+
+
+    # Process
+    switch ($lifecycleProcess) {
+        'UpdateAccount' {
+            $actionMessage = 'updating Ysis account'
+            Write-Information "Account property(s) required to update: $($propertiesChanged.Name -join ', ')"
+
+            # Only the changed properties are added to the PATCH body
+            $changedAccount = [PSCustomObject]@{}
+            foreach ($property in $propertiesChanged) {
+                $changedAccount | Add-Member -NotePropertyName $property.Name -NotePropertyValue $property.Value
+            }
+            $ysisAccount = ConvertTo-YsisAccountPatch -Account $changedAccount -CurrentAccount $correlatedAccount
+
+            $splatUpdateParams = @{
+                Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v3/users/$($actionContext.References.Account)"
+                Headers     = $headers
+                Method      = 'PATCH'
+                Body        = $ysisAccount | ConvertTo-Json -Depth 10
+                ContentType = 'application/scim+json;charset=UTF-8'
+                Verbose     = $false
+                ErrorAction = "Stop"
+            }
+
+            if (-not($actionContext.DryRun -eq $true)) {
+                $correlatedAccount = ConvertTo-HelloIDAccount -YsisAccount (Invoke-RestMethod @splatUpdateParams)
+            }
+            else {
+                Write-Information "[DryRun] Update Ysis account [$($correlatedAccount.YsisInitials)], will be executed during enforcement. Body: $($splatUpdateParams.Body)"
+            }
+
+            # Make sure to filter out arrays from $outputContext.Data (If this is not mapped to type Array in the fieldmapping). This is not supported by HelloID.
+            if (($outputContext.Data.PSObject.Properties | Measure-Object).Count -gt 0) {
+                $outputContext.Data = $correlatedAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
+            }
+            if ($outputContext.Data.PSObject.Properties.Name -contains 'Discipline') {
+                $outputContext.Data.Discipline = $mappedDiscipline
+            }
+            $outputContext.Success = $true
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Update account was successful, Account property(s) updated: [$($propertiesChanged.Name -join ',')]"
+                    IsError = $false
+                })
+            break
+        }
+
+        'NoChanges' {
+            Write-Information "No changes to Ysis account with accountReference: [$($actionContext.References.Account)]"
+
+            if (($outputContext.Data.PSObject.Properties | Measure-Object).Count -gt 0) {
+                $outputContext.Data = $correlatedAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
+            }
+            if ($outputContext.Data.PSObject.Properties.Name -contains 'Discipline') {
+                $outputContext.Data.Discipline = $mappedDiscipline
+            }
+            $outputContext.Success = $true
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = 'No changes will be made to the account during enforcement'
+                    IsError = $false
+                })
+            break
+        }
+
+        'NotFound' {
+            $outputContext.Success = $false
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Ysis account with accountReference [$($actionContext.References.Account)] could not be found, possibly indicating that it could be deleted. To create or correlate a new account, unmanage the account entitlement and rerun an enforcement"
+                    IsError = $true
+                })
+            break
+        }
     }
 }
 catch {
     $ex = $PSItem
-    if ($_.Exception.Response.StatusCode -eq 401) {
-        Write-Warning $_
+    $outputContext.Success = $false
+    if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
+        $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
+        $errorObj = Resolve-YsisError -ErrorObject $ex
+        $warningMessage = "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
+        $auditMessage = "Error $($actionMessage). Error: $($errorObj.FriendlyMessage)"
     }
-    if (-not($ex.Exception.Message -eq 'AccountNotFound' -or $ex.Exception.Message -eq 'Error(s) occured while looking up required values')) {
-        if ($($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-            $errorObj = Resolve-YsisError -ErrorObject $ex
-            $auditMessage = "Could not update Ysis account. Error: $($errorObj.FriendlyMessage)"
-            Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
-        }
-        else {
-            $auditMessage = "Could not update Ysis account. Error: $($ex.Exception.Message)"
-            Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
-        }
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "UpdateAccount"
-                Message = $auditMessage
-                IsError = $true
-            })
+    else {
+        $warningMessage = "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
+        $auditMessage = "Error $($actionMessage). Error: $($ex.Exception.Message)"
     }
-}
-finally {
-    # Check if auditLogs contains errors, if no errors are found, set success to true
-    if (-not($outputContext.AuditLogs.IsError -contains $true)) {
-        $outputContext.Success = $true
-    }
-
-    # add ID to export data
-    $account | Add-Member -MemberType NoteProperty -Name id -Value $actionContext.References.Account -Force
-    $outputContext.Data = $account
-    $outputContext.PreviousData = $previousAccount
+    Write-Warning $warningMessage
+    $outputContext.AuditLogs.Add([PSCustomObject]@{
+            Action  = "UpdateAccount"
+            Message = $auditMessage
+            IsError = $true
+        })
 }

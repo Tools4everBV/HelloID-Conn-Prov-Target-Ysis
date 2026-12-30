@@ -6,7 +6,7 @@
 # Enable TLS1.2
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
-
+#region functions
 function Resolve-YsisError {
     [CmdletBinding()]
     param (
@@ -53,33 +53,36 @@ function Resolve-YsisError {
 try {
     # Requesting authorization token
     $splatRequestToken = @{
-        Uri    = "$($actionContext.Configuration.AuthUrl)/oauth/token"
-        Method = 'POST'
-        Body   = @{
+        Uri     = "$($actionContext.Configuration.AuthUrl)/oauth/token"
+        Method  = 'POST'
+        Body    = @{
             client_id     = $($actionContext.Configuration.ClientID)
             client_secret = $($actionContext.Configuration.ClientSecret)
             scope         = 'scim'
             grant_type    = 'client_credentials'
             audience      = 'gerimedica-ext'
         }
+        Verbose = $false
     }
 
-    $responseAccessToken = Invoke-RestMethod @splatRequestToken -Verbose:$false
+    $responseAccessToken = Invoke-RestMethod @splatRequestToken
 
     $headers = [System.Collections.Generic.Dictionary[string, string]]::new()
     $headers.Add('Authorization', "Bearer $($responseAccessToken.access_token)")
     $headers.Add('Accept', 'application/json; charset=utf-8')
     $headers.Add('Content-Type', 'application/json')
 
-    # Get Role
+    # Get roles (default and custom roles)
     $splatRoleParams = @{
-        Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v2/roles"
+        Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v3/roles"
         Method      = 'GET'
         Headers     = $headers
         ContentType = 'application/json'
+        Verbose     = $false
     }
-    $roles = Invoke-RestMethod @splatRoleParams -Verbose:$true
-    $roles = $roles | Sort-Object -Property displayName
+    # The v3 endpoint returns a SCIM ListResponse, the roles are in Resources
+    $responseRoles = Invoke-RestMethod @splatRoleParams
+    $roles = $responseRoles.Resources | Sort-Object -Property displayName
 
     foreach ($r in $roles ) {
         $outputContext.Permissions.Add(
@@ -102,8 +105,10 @@ catch {
         $errorObj = Resolve-YsisError -ErrorObject $ex
         Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
         Write-Warning "Error: $($errorObj.FriendlyMessage)"
+        Write-Error "Could not retrieve Ysis roles. Error: $($errorObj.FriendlyMessage)"
     }
     else {
         Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
+        Write-Error "Could not retrieve Ysis roles. Error: $($ex.Exception.Message)"
     }
 }

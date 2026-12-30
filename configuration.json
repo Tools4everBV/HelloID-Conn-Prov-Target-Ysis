@@ -34,11 +34,11 @@
   {
     "key": "AuthUrl",
     "type": "input",
-    "defaultValue": "https://auth.acceptatie1.ysis.nl",
+    "defaultValue": "https://auth.ysis.nl",
     "templateOptions": {
-      "placeholder": "https://auth.acceptatie1.ysis.nl",
+      "placeholder": "https://auth.ysis.nl",
       "label": "AuthUrl",
-      "description": "The URL to the Ysis authentication service.",
+      "description": "The URL to the Ysis authentication service. Acceptance: https://auth.acceptatie2.ysis.nl. Test: https://auth.acceptatie1.ysis.nl",
       "required": true
     }
   },
@@ -50,16 +50,6 @@
       "label": "MappingFile",
       "description": "The mapping between function and profession",
       "required": true
-    }
-  },
-  {
-    "key": "UpdateUsernameOnDelete",
-    "type": "checkbox",
-    "defaultValue": false,
-    "templateOptions": {
-      "label": "Update username when archiving Ysis account",
-      "required": false,
-      "description": "Because Ysis accounts cannot be dearchived by HelloID we will update the username to the YsisInitials. This will always result in a unique value so we can reuse the old username for new accounts"
     }
   }
 ]
