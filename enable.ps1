@@ -48,112 +48,282 @@ function Resolve-YsisError {
         Write-Output $httpErrorObj
     }
 }
+
+function ConvertTo-YsisAccountPatch {
+    # Converts the HelloID account object to a Ysis (SCIM) PatchOp body, used for PATCH
+    # Only an operation is added for each field that is present on the HelloID account object
+    # CurrentAccount (HelloID account object) is optional and used for values that must be sent along, like the other phone number
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [object]
+        $Account,
+
+        [object]
+        $CurrentAccount
+    )
+    process {
+        $providedFields = @($Account.PSObject.Properties.Name)
+
+        # HelloID field = SCIM path
+        $pathMapping = [ordered]@{
+            UserName             = 'userName'
+            Active               = 'active'
+            GivenName            = 'name.givenName'
+            FamilyName           = 'name.familyName'
+            Infix                = 'name.infix'
+            Gender               = 'gender'
+            exportTimelineEvents = 'exportTimelineEvents'
+            YsisInitials         = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:ysisInitials'
+            Discipline           = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:discipline'
+            AgbCode              = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:agbCode'
+            Initials             = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:initials'
+            BigNumber            = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:bigNumber'
+            Position             = 'urn:ietf:params:scim:schemas:extension:ysis:2.0:User:position'
+            EmployeeNumber       = 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber'
+            Password             = 'password'
+        }
+
+        $operations = [System.Collections.Generic.List[object]]::new()
+        foreach ($field in $pathMapping.Keys) {
+            if ($providedFields -contains $field) {
+                $operations.Add([PSCustomObject]@{
+                        op    = 'replace'
+                        path  = $pathMapping[$field]
+                        value = $Account.$field
+                    })
+            }
+        }
+
+        if ($providedFields -contains 'Email') {
+            $operations.Add([PSCustomObject]@{
+                    op    = 'replace'
+                    path  = 'emails'
+                    value = @(
+                        [PSCustomObject]@{
+                            value   = $Account.Email
+                            type    = 'work'
+                            primary = $true
+                        }
+                    )
+                })
+        }
+
+        # phoneNumbers is replaced as a whole, so both phone numbers are always sent
+        # A phone number that is not provided is taken from the current account
+        if ($providedFields -contains 'WorkPhone' -or $providedFields -contains 'MobilePhone') {
+            $workPhone = $CurrentAccount.WorkPhone
+            if ($providedFields -contains 'WorkPhone') {
+                $workPhone = $Account.WorkPhone
+            }
+            $mobilePhone = $CurrentAccount.MobilePhone
+            if ($providedFields -contains 'MobilePhone') {
+                $mobilePhone = $Account.MobilePhone
+            }
+
+            $operations.Add([PSCustomObject]@{
+                    op    = 'replace'
+                    path  = 'phoneNumbers'
+                    value = @(
+                        [PSCustomObject]@{
+                            value = $workPhone
+                            type  = 'work'
+                        },
+                        [PSCustomObject]@{
+                            value = $mobilePhone
+                            type  = 'mobile'
+                        }
+                    )
+                })
+        }
+
+        $patchBody = [PSCustomObject]@{
+            schemas    = @('urn:ietf:params:scim:api:messages:2.0:PatchOp')
+            Operations = $operations.ToArray()
+        }
+
+        Write-Output $patchBody
+    }
+}
+
+function ConvertTo-HelloIDAccount {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [object]
+        $YsisAccount
+    )
+    process {
+        $helloIDAccount = [PSCustomObject]@{
+            id                   = $YsisAccount.id
+            UserName             = $YsisAccount.userName
+            Active               = $YsisAccount.active
+            GivenName            = $YsisAccount.name.givenName
+            FamilyName           = $YsisAccount.name.familyName
+            Infix                = $YsisAccount.name.infix
+            Gender               = $YsisAccount.gender
+            Email                = ($YsisAccount.emails | Select-Object -First 1).value
+            WorkPhone            = ($YsisAccount.phoneNumbers | Where-Object { $_.type -eq 'work' } | Select-Object -First 1).value
+            MobilePhone          = ($YsisAccount.phoneNumbers | Where-Object { $_.type -eq 'mobile' } | Select-Object -First 1).value
+            # Returned as the text TRUE or FALSE, equal to the value in the field mapping
+            exportTimelineEvents = if ($null -ne $YsisAccount.exportTimelineEvents) { "$($YsisAccount.exportTimelineEvents)".ToUpper() } else { $null }
+            YsisInitials         = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials
+            Discipline           = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.discipline
+            AgbCode              = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.agbCode
+            Initials             = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.initials
+            BigNumber            = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.bigNumber
+            Position             = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.position
+            Archived             = $YsisAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.archived
+            EmployeeNumber       = $YsisAccount.'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'.employeeNumber
+        }
+
+        Write-Output $helloIDAccount
+    }
+}
 #endregion functions
 
 try {
+    # Initial Assignments
+    $outputContext.AccountReference = $actionContext.References.Account
+
+    $actionMessage = 'verifying account reference'
     if ([string]::IsNullOrEmpty($($actionContext.References.Account))) {
-        throw "The account reference could not be found"
+        throw 'The account reference could not be found'
     }
 
+    $actionMessage = 'retrieving access token'
     $splatRequestToken = @{
-        Uri    = "$($actionContext.Configuration.AuthUrl)/oauth/token"
-        Method = 'POST'
-        Body   = @{
+        Uri         = "$($actionContext.Configuration.AuthUrl)/oauth/token"
+        Method      = 'POST'
+        Body        = @{
             client_id     = $($actionContext.Configuration.ClientID)
             client_secret = $($actionContext.Configuration.ClientSecret)
             scope         = 'scim'
             grant_type    = 'client_credentials'
             audience      = 'gerimedica-ext'
         }
+        Verbose     = $false
+        ErrorAction = "Stop"
     }
+    $responseAccessToken = Invoke-RestMethod @splatRequestToken
 
-    $responseAccessToken = Invoke-RestMethod @splatRequestToken -Verbose:$false
-    
     $headers = [System.Collections.Generic.Dictionary[string, string]]::new()
     $headers.Add('Authorization', "Bearer $($responseAccessToken.access_token)")
-    $headers.Add('Accept', 'application/json')
+    $headers.Add('Accept', 'application/json; charset=utf-8')
     $headers.Add('Content-Type', 'application/json')
 
-    Write-Information "Verifying if Ysis account for [$($personContext.Person.DisplayName)] exists"
+    $actionMessage = "querying Ysis account with accountReference [$($actionContext.References.Account)]"
+    $splatParams = @{
+        Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v3/users/$($actionContext.References.Account)"
+        Method      = 'GET'
+        Headers     = $headers
+        ContentType = 'application/json'
+        Verbose     = $false
+        ErrorAction = "Stop"
+    }
     try {
-        $splatParams = @{
-            Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v2/users/$($actionContext.References.Account)"
-            Headers     = $headers
-            ContentType = 'application/json'
-        }
-        $responseUser = Invoke-RestMethod @splatParams -Verbose:$false
+        $correlatedAccount = Invoke-RestMethod @splatParams
     }
     catch {
         if ($_.Exception.Response.StatusCode -eq 404) {
-            Write-Warning "Ysis account for [$($personContext.Person.DisplayName)] could not be found by accountreference [$($actionContext.References.Account)] and is possibly deleted. To create or correlate a new account, unmanage the account entitlement and rerun an enforcement"
+            $correlatedAccount = $null
+        }
+        else {
+            throw $_
+        }
+    }
+
+    Write-Information "Queried Ysis account with accountReference [$($actionContext.References.Account)]. Result: $($correlatedAccount | ConvertTo-Json)"
+
+    if (($correlatedAccount | Measure-Object).Count -eq 1 -and ($outputContext.Data.PSObject.Properties | Measure-Object).Count -gt 0) {
+        $outputContext.PreviousData = ConvertTo-HelloIDAccount -YsisAccount $correlatedAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
+    }
+
+    $actionMessage = 'calculating lifecycle process'
+    if (($correlatedAccount | Measure-Object).Count -eq 1 -and $correlatedAccount.active -eq $true) {
+        $lifecycleProcess = 'AlreadyEnabled'
+    }
+    elseif (($correlatedAccount | Measure-Object).Count -eq 1) {
+        $lifecycleProcess = 'EnableAccount'
+    }
+    else {
+        $lifecycleProcess = 'NotFound'
+    }
+
+    Write-Information "Calculated lifecycle process is [$lifecycleProcess]"
+
+
+    # Process
+    switch ($lifecycleProcess) {
+        'EnableAccount' {
+            $actionMessage = 'enabling Ysis account'
+            $ysisAccount = ConvertTo-YsisAccountPatch -Account ([PSCustomObject]@{ Active = $true }) -CurrentAccount (ConvertTo-HelloIDAccount -YsisAccount $correlatedAccount)
+
+            $splatEnableParams = @{
+                Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v3/users/$($actionContext.References.Account)"
+                Headers     = $headers
+                Method      = 'PATCH'
+                Body        = $ysisAccount | ConvertTo-Json -Depth 10
+                ContentType = 'application/scim+json;charset=UTF-8'
+                Verbose     = $false
+                ErrorAction = "Stop"
+            }
+
+            if (-not($actionContext.DryRun -eq $true)) {
+                $enabledAccount = Invoke-RestMethod @splatEnableParams
+                if (($outputContext.Data.PSObject.Properties | Measure-Object).Count -gt 0) {
+                    $outputContext.Data = ConvertTo-HelloIDAccount -YsisAccount $enabledAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
+                }
+            }
+            else {
+                Write-Information "[DryRun] Enable Ysis account [$($correlatedAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials)], will be executed during enforcement"
+            }
+
+            $outputContext.Success = $true
             $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Action  = "EnableAccount"
-                    Message = "Ysis account for [$($personContext.Person.DisplayName)] could not be found by accountreference [$($actionContext.References.Account)] and is possibly deleted"
+                    Message = "Enable of account [$($correlatedAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials)] with username [$($correlatedAccount.userName)] was successful"
+                    IsError = $false
+                })
+            break
+        }
+
+        'AlreadyEnabled' {
+            $outputContext.Data = $outputContext.PreviousData
+            $outputContext.Success = $true
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Account [$($correlatedAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials)] with username [$($correlatedAccount.userName)] is already enabled. Skipped enabling account"
+                    IsError = $false
+                })
+            break
+        }
+
+        'NotFound' {
+            $outputContext.Success = $false
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Ysis account with accountReference [$($actionContext.References.Account)] could not be found, possibly indicating that it could be deleted. To create or correlate a new account, unmanage the account entitlement and rerun an enforcement"
                     IsError = $true
                 })
-            throw "AccountNotFound"
+            break
         }
-        throw $_
-    }
-
-    if ($actionContext.DryRun -eq $true) {
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "EnableAccount"
-                Message = "[DryRun] Account [$($personContext.Person.DisplayName)] with username [$($responseUser.userName)] will be enabled"
-                IsError = $false
-            })
-    }
-
-    if (-not($actionContext.DryRun -eq $true)) {
-
-        Write-Information "Enabling Ysis account with username [$($responseUser.userName)]"
-        $responseUser.active = $true
-        $splatParams = @{
-            Uri         = "$($actionContext.Configuration.BaseUrl)/gm/api/um/scim/v2/users/$($actionContext.References.Account)"
-            Headers     = $headers
-            Method      = 'PUT'
-            Body        = $responseUser | ConvertTo-Json
-            ContentType = 'application/scim+json'
-        }
-        $null = Invoke-RestMethod @splatParams -Verbose:$false
-
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "EnableAccount"
-                Message = "Account with Ysis Initials [$($responseUser.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.ysisInitials)] and username [$($responseUser.UserName)] enabled"
-                IsError = $false
-            })
     }
 }
 catch {
     $ex = $PSItem
-    if ($_.Exception.Response.StatusCode -eq 401) {
-        Write-Warning $_
+    $outputContext.Success = $false
+    if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
+        $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
+        $errorObj = Resolve-YsisError -ErrorObject $ex
+        $warningMessage = "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
+        $auditMessage = "Error $($actionMessage). Error: $($errorObj.FriendlyMessage)"
     }
-    if (-not($ex.Exception.Message -eq 'AccountNotFound')) {
-        if ($($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-            $errorObj = Resolve-YsisError -ErrorObject $ex
-            $auditMessage = "Could not enable Ysis account. Error: $($errorObj.FriendlyMessage)"
-            Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
-        }
-        else {
-            $auditMessage = "Could not enable Ysis account. Error: $($ex.Exception.Message)"
-            Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
-        }
-        $outputContext.AuditLogs.Add([PSCustomObject]@{
-                Action  = "EnableAccount"
-                Message = $auditMessage
-                IsError = $true
-            })
+    else {
+        $warningMessage = "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
+        $auditMessage = "Error $($actionMessage). Error: $($ex.Exception.Message)"
     }
-}
-finally {
-    # Check if auditLogs contains errors, if no errors are found, set success to true
-    if (-not($outputContext.AuditLogs.IsError -contains $true)) {
-        $outputContext.Success = $true
-    }
-
-    # Retrieve account information for notifications
-    # $outputContext.PreviousData.ExternalId = $personContext.PersonContext.References.Account
-    # $outputContext.Data.UserName    = $actionContext.Data.UserName
-    # $outputContext.Data.ExternalId  = $personContext.PersonContext.References.Account
+    Write-Warning $warningMessage
+    $outputContext.AuditLogs.Add([PSCustomObject]@{
+            Action  = "EnableAccount"
+            Message = $auditMessage
+            IsError = $true
+        })
 }

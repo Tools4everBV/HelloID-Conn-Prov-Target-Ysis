@@ -21,21 +21,31 @@ $outputContext.Permissions.Add(
     }
 )
 
-# # EDC_CARE Is documented in the API documentation, but still in development by Gerimedica (verified 15-05-2024)
-# $outputContext.Permissions.Add(
-#     @{
-#         DisplayName    = "Module: Zorgdossier"
-#         Identification = @{
-#             Reference = "EDC_CARE"
-#         }
-#     }
-# )
+$outputContext.Permissions.Add(
+    @{
+        DisplayName    = "Module: Zorgdossier"
+        Identification = @{
+            Reference = "ECD_CARE"
+        }
+    }
+)
+
+# ECD_ADMIN is added in version 1.09 of the Ysis SCIM documentation (in which MANAGEMENT is removed)
+# The name of this module in Ysis is not documented, change the display name when needed
+$outputContext.Permissions.Add(
+    @{
+        DisplayName    = "Module: ECD Admin"
+        Identification = @{
+            Reference = "ECD_ADMIN"
+        }
+    }
+)
 
 $outputContext.Permissions.Add(
     @{
-        DisplayName    = "Module: Financieel voor eerstelijns paramedische zorg, huisartsenzorg en GSZP"
+        DisplayName    = "Module: Financieel voor eerstelijns paramedische zorg, huisartsenzorg en GZSP"
         Identification = @{
-            Reference   = "FINANCIAL"
+            Reference = "FINANCIAL"
         }
     }
 )
@@ -44,30 +54,19 @@ $outputContext.Permissions.Add(
     @{
         DisplayName    = "Module: Portaal financiële koppeling"
         Identification = @{
-            Reference   = "FINANCIAL_EXPORT_PORTAL"
+            Reference = "FINANCIAL_EXPORT_PORTAL"
         }
     }
 )
-
-# # MANAGEMENT Is documented in the API documentation, but still in development by Gerimedica (verified 15-05-2024)
-# $outputContext.Permissions.Add(
-#     @{
-#         DisplayName    = "Module: Administratieve ondersteuning"
-#         Identification = @{
-#             Reference   = "MANAGEMENT"
-#         }
-#     }
-# )
 
 $outputContext.Permissions.Add(
     @{
         DisplayName    = "Module: Gebruikersbeheer"
         Identification = @{
-            Reference   = "USER_MANAGEMENT"
+            Reference = "USER_MANAGEMENT"
         }
     }
 )
 
-# Delete default permission from list and sort op displayname
-# $outputContext.Permissions = $outputContext.Permissions | Where-Object {($_.Identification.Reference -ne $actionContext.Configuration.DefaultModule)} | Sort-Object DisplayName
+# Sort on displayname
 $outputContext.Permissions = $outputContext.Permissions | Sort-Object DisplayName

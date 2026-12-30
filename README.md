@@ -1,7 +1,12 @@
 # HelloID-Conn-Prov-Target-Ysis
 
 > [!WARNING]
-> **Version 3.0.0 introduces a breaking change in the authentication method with Ysis.**  
+> **Version 4.0.0 introduces breaking changes.**  
+> The connector uses the Ysis SCIM v3 endpoints with `PATCH`, the uniqueness of the Ysis initials is moved to a uniqueness check script and archived accounts are reactivated.
+> Existing implementations must import the new field mapping and add the uniqueness check script. See the [changelog](./CHANGELOG.md) for the upgrade steps.
+
+> [!WARNING]
+> **Version 3.0.0 introduced a breaking change in the authentication method with Ysis.**  
 > The authentication is migrated from CAS to Auth0.
 > For migration steps please follow the [migration guide](./MIGRATION.md).
 
@@ -24,16 +29,19 @@
     - [Connection settings](#connection-settings)
     - [Correlation configuration](#correlation-configuration)
     - [Field mapping](#field-mapping)
+    - [Uniqueness check](#uniqueness-check)
     - [Account Reference](#account-reference)
+    - [Permissions](#permissions)
   - [Remarks](#remarks)
-    - [Concurrent actions to 1](#concurrent-actions-to-1)
-    - [`PUT` method for all update actions](#put-method-for-all-update-actions)
-    - [Full update within the _update_ lifecycle action](#full-update-within-the-update-lifecycle-action)
-    - [Archiving an Ysis-account](#archiving-an-ysis-account)
-    - [Conditional event for notification when discipline changes](#conditional-event-for-notification-when-discipline-changes)
-    - [Fields "Beroep" and "Opmerking" are cleared](#fields-beroep-and-opmerking-are-cleared)
-    - [End date must be cleared](#end-date-must-be-cleared)
+    - [Concurrent actions](#concurrent-actions)
+    - [`PATCH` method for all update actions](#patch-method-for-all-update-actions)
+    - [The _update_ lifecycle action only updates changed fields](#the-update-lifecycle-action-only-updates-changed-fields)
+    - [Archiving and reactivating an Ysis-account](#archiving-and-reactivating-an-ysis-account)
+    - [Employee number must be unique in Ysis](#employee-number-must-be-unique-in-ysis)
     - [Username must be unique in Ysis](#username-must-be-unique-in-ysis)
+    - [Groups: locations and wards](#groups-locations-and-wards)
+    - [Conditional event for notification when discipline changes](#conditional-event-for-notification-when-discipline-changes)
+    - [End date must be cleared](#end-date-must-be-cleared)
     - [If the emailaddress is changed, a notification is send to the end user](#if-the-emailaddress-is-changed-a-notification-is-send-to-the-end-user)
   - [Development resources](#development-resources)
     - [API endpoints](#api-endpoints)
@@ -43,9 +51,9 @@
 
 ## Introduction
 
-The HelloID-Conn-Prov-Target-Ysis is a target connector that creates and updates user accounts, modules and roles within Ysis. Ysis provides a set of SCIM based APIs that allow you to programmatically interact with its data.
+The HelloID-Conn-Prov-Target-Ysis is a target connector that creates and updates user accounts and manages the modules, roles and groups (locations and wards) of these accounts within Ysis. Ysis provides a set of SCIM based APIs that allow you to programmatically interact with its data.
 
-The API has a limitation requiring the complete account object to be sent when updating an account. For further details, refer to the Ysis SCIM documentation: [Ysis SCIM Documentation](https://apihelp.gerimedica.nl/category/scim/).
+The connector uses version 3 of the Ysis SCIM API (`/scim/v3`). For further details, refer to the Ysis SCIM documentation: [Ysis SCIM Documentation](https://apihelp.gerimedica.nl/category/scim/).
 
 > [!IMPORTANT]
 > Changing the discipline of an existing account is not supported. If a discipline change is attempted during the update life-cycle, a conditional event is triggered, sending an email notification to the Ysis administrator.
@@ -56,14 +64,15 @@ The API has a limitation requiring the complete account object to be sent when u
 
 The following features are available:
 
-| Feature                               | Supported | Notes                                       |
-| ------------------------------------- | --------- | ------------------------------------------- |
-| Account Lifecycle                     | ✅         | Create, Update, Enable, Disable, Delete     |
-| Permissions                           | ✅         | Retrieve, Grant, Revoke - Modules and Roles |
-| Resources                             | ❌         | -                                           |
-| Entitlement Import: Accounts          | ✅         | -                                           |
-| Entitlement Import: Permissions       | ✅         | -                                           |
-| Governance Reconciliation Resolutions | ✅ ⚠️       | Discipline changes trigger notification     |
+| Feature                               | Supported | Notes                                                                                |
+| ------------------------------------- | --------- | ------------------------------------------------------------------------------------ |
+| Account Lifecycle                     | ✅         | Create (including reactivating an archived account), Update, Enable, Disable, Delete |
+| Permissions                           | ✅         | Retrieve, Grant, Revoke - Modules, Roles and Groups (locations and wards)            |
+| Resources                             | ❌         | -                                                                                    |
+| Uniqueness check                      | ✅         | Ysis initials, including archived accounts                                           |
+| Entitlement Import: Accounts          | ✅         | All accounts, also without an employee number. Archived accounts are not imported    |
+| Entitlement Import: Permissions       | ✅         | Modules, Roles and Groups                                                            |
+| Governance Reconciliation Resolutions | ✅ ⚠️       | Discipline changes trigger notification                                              |
 
 ## Getting started
 
@@ -77,10 +86,14 @@ https://raw.githubusercontent.com/Tools4everBV/HelloID-Conn-Prov-Target-Ysis/ref
 
 ### Requirements
 
+- Ysis with SCIM API version v1.17 or higher (Ysis SCIM documentation v1.17). Version 4.0.0 of the connector uses the SCIM v3 endpoints, the reactivation of archived accounts and the groups (locations and wards) of this version
 - A server with a local agent is required
 - The outgoing IP address of the HelloID agent server must be whitelisted by GeriMedica
 - A mapping between function and discipline is created
+- The employee number is unique within the complete Ysis environment, including the archived accounts (see [Employee number must be unique in Ysis](#employee-number-must-be-unique-in-ysis))
+- The uniqueness check script is configured and the field `YsisInitials` is marked as unique in the field mapping (see [Uniqueness check](#uniqueness-check))
 - The end date for active accounts should be cleared (see [End date must be cleared](#end-date-must-be-cleared))
+- The number of concurrent actions is set to 1, also with `PATCH` (see [Concurrent actions](#concurrent-actions))
 
 > [!TIP]
 > You can validate the outgoing IP address on the HelloID agent server with the following PowerShell script:
@@ -93,14 +106,13 @@ https://raw.githubusercontent.com/Tools4everBV/HelloID-Conn-Prov-Target-Ysis/ref
 
 The following settings are required to connect to the API.
 
-| Setting                | Description                                                                               |
-| ---------------------- | ----------------------------------------------------------------------------------------- |
-| ClientID               | The ClientId to connect to the Ysis API                                                   |
-| ClientSecret           | The ClientSecret to connect to the Ysis API                                               |
-| BaseUrl                | The URL to the Ysis environment. Example: https://company.acceptatie2.ysis.nl             |
-| AuthUrl                | The authentication URL to the Ysis environment. Example: https://auth.acceptatie2.ysis.nl |
-| MappingFile            | The mapping between function and discipline                                               |
-| UpdateUsernameOnDelete | Update username to the YsisIntials when archiving Ysis account                            |
+| Setting      | Description                                                                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ClientID     | The ClientId to connect to the Ysis API                                                                                                                          |
+| ClientSecret | The ClientSecret to connect to the Ysis API                                                                                                                      |
+| BaseUrl      | The URL to the Ysis environment. Production: https://company.ysis.nl. Acceptance: https://company.acceptatie2.ysis.nl. Test: https://company.acceptatie1.ysis.nl |
+| AuthUrl      | The authentication URL of Ysis. Production: https://auth.ysis.nl. Acceptance: https://auth.acceptatie2.ysis.nl. Test: https://auth.acceptatie1.ysis.nl           |
+| MappingFile  | The mapping between function and discipline                                                                                                                      |
 
 ### Correlation configuration
 
@@ -116,73 +128,121 @@ The correlation configuration is used to specify which properties will be used t
 > The employee number must be correctly registered for users in Ysis for correlation to work.
 > _For more information on correlation, please refer to our correlation [documentation](https://docs.helloid.com/en/provisioning/target-systems/powershell-v2-target-systems/correlation.html) pages_.
 
+The _create_ lifecycle action searches the active and the archived accounts at once. An archived account is reactivated (see [Archiving and reactivating an Ysis-account](#archiving-and-reactivating-an-ysis-account)).
+
 ### Field mapping
 
 The field mapping can be imported by using the [fieldMapping.json](./fieldMapping.json) file.
+
+- `YsisInitials` is generated in the field mapping and must be marked as unique. When the value is not unique, HelloID raises the `Iteration` and the mapping generates the next value (the next characters of the nickname, followed by a number). The value is immutable in Ysis and therefore only mapped for _create_.
+- `Discipline` is calculated in the scripts, based on the mapping file. It is mapped with the mapping mode `None`, so it is only returned to HelloID. This is used for the [notification when the discipline changes](#conditional-event-for-notification-when-discipline-changes).
+- `Position` is overwritten in the scripts with the title of the primary contract that is calculated in the scripts.
+- `exportTimelineEvents` is mapped with the fixed value `FALSE`. Ysis accepts the text `TRUE` or `FALSE` (uppercase). The scripts return the value of Ysis in the same format, so an unchanged value is not seen as a change.
+- `AgbCode` and `BigNumber` are not mapped by default. Map them when the data is available in HelloID.
+
+### Uniqueness check
+
+The [uniquenessCheck.ps1](./uniquenessCheck.ps1) script checks if the generated Ysis initials are already in use in Ysis, including the archived accounts.
+
+| Situation                                                             | Result                                                                   |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| The Ysis initials are not in use                                      | Unique                                                                   |
+| In use by an account with another employee number                     | Not unique, HelloID generates the next value                             |
+| In use by an account of the same employee with the same discipline    | Unique, the account is correlated or reactivated by the _create_ action  |
+| In use by an account of the same employee with a different discipline | Error, the account cannot be reused. A manual action in Ysis is required |
+
+The error for a different discipline applies to archived accounts and to accounts that are not archived. An existing account with a different discipline is therefore not correlated when it uses the generated Ysis initials.
 
 ### Account Reference
 
 The account reference is populated with the `id` property from Ysis.
 
+### Permissions
+
+| Permission type | Scripts                                      | Description                                                                                      |
+| --------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Modules         | [permissions/modules](./permissions/modules) | The Ysis modules of an account. The list of modules is defined in the permissions script         |
+| Roles           | [permissions/roles](./permissions/roles)     | The default and custom roles of Ysis                                                             |
+| Groups          | [permissions/groups](./permissions/groups)   | The locations and wards of Ysis. Every ward is available as a _linked_ and an _authorized_ group |
+
 ## Remarks
 
-### Concurrent actions to 1
+### Concurrent actions
 
-Set the number of concurrent actions to 1. Otherwise, the modules and roles permission operations of one run will interfere with that of another run.
+> [!IMPORTANT]
+> The number of concurrent actions must be set to 1, even though the connector uses `PATCH`.
 
-### `PUT` method for all update actions
+As of version 4.0.0 a permission action only adds or removes a single module, role or group member (`PATCH`). Even so, Ysis does not handle simultaneous changes to the same account correctly: when several `PATCH` requests for one account are processed at the same time, Ysis returns `200` for all of them, but only one is applied. The other changes are lost without an error. Therefore the number of concurrent actions must be limited to 1.
 
-All update actions use an `HTTP.PUT` method. This means that the full account object will be sent to Ysis. For both the _enable_ and _disable_ lifecycle actions, we first retrieve the account, update the `active` property accordingly and send back the full object.
+### `PATCH` method for all update actions
 
-### Full update within the _update_ lifecycle action
+All update actions use an `HTTP.PATCH` method. Only the attributes that must be changed are sent to Ysis:
 
-The _update_ lifecycle action now supports a full account update. Albeit, the update itself is a `PUT`. This means that the __full__ object will be updated within Ysis. Since the update process is also supported from the _create_ lifecycle action, this might have unexpected implications.
+- _Enable_ and _disable_ only change the attribute `active`.
+- _Update_ only changes the fields that differ from the account in Ysis.
+- Granting or revoking a module or role only adds or removes that module or role (`PATCH add` or `remove`). The other modules and roles of the account are left untouched.
 
-Some values may not be available in HelloID because they are not available in the HR system. If these values are added manually in Ysis you need to make sure HelloID sends back the current value in the update.ps1 script. Example:
+### The _update_ lifecycle action only updates changed fields
 
-```powershell
-#if not mapped use current value:
-if (-not [bool]($account.PSobject.Properties.name -match "agbCode")) {
-    $ysisaccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.agbCode = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.agbCode
-}
+The _update_ lifecycle action compares the fields of the field mapping with the account in Ysis and only updates the fields that are changed. Fields that are not in the field mapping, for example values that are managed manually in Ysis, are not touched.
 
-#if not mapped use current value:
-if (-not [bool]($account.PSobject.Properties.name -match "bigNumber")) {
-    $ysisaccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.bigNumber = $currentAccount.'urn:ietf:params:scim:schemas:extension:ysis:2.0:User'.bigNumber
-}
-```
+- The username is updated when the mapped value differs from the username in Ysis. In versions before 4.0.0 the username was never updated.
+- `YsisInitials` and `Discipline` are immutable in Ysis. An update of these fields is refused by Ysis.
+- A password can only be set when creating an account.
 
-### Archiving an Ysis-account
+### Archiving and reactivating an Ysis-account
 
-HelloID can archive a Ysis account, but can't dearchive an Ysis account. HelloID will update the Ysis username to the YsisIntials if `updateUsernameOnDelete` is `enabled` to make sure a new account can be created. If updating the username is not used, this can result in messages regarding existing usernames. The archived account then needs to be dearchived manually or corrected by setting a dummy username.
+When HelloID deletes an account, HelloID first updates the username to the Ysis initials and then archives the account in Ysis. The Ysis initials are always unique, so the old username (for example the email address) can be reused for a new account. An archived account is removed from all wards.
+
+HelloID reactivates an archived account when a person receives the account entitlement again and an archived account with the same employee number is found. Ysis only reactivates an account when the username, the Ysis initials and the discipline are equal to those of the archived account. Therefore:
+
+- The Ysis initials of the archived account are reused, the generated Ysis initials are ignored.
+- Ysis overwrites all fields when reactivating. Fields that are not mapped (for example `AgbCode` or the phone numbers) keep the value of the archived account.
+- The account is reactivated with the username of the archived account. After reactivating, the username is updated to the mapped username.
+- When the discipline of the archived account differs from the mapped discipline, the account cannot be reactivated and the action fails. Because the employee number must be unique, a new account can only be created after the employee number of the archived account is cleared in Ysis.
+- The account is reactivated disabled. It is enabled by the _enable_ lifecycle action.
+- Ysis ignores the password when reactivating an account. The user keeps the password of the archived account.
+- The modules, roles and ward assignments are not restored by Ysis.
+
+### Employee number must be unique in Ysis
+
+The employee number is used for correlation and for reactivating archived accounts. Each employee number may only be used by one account in the complete Ysis environment, including the archived accounts. When multiple (archived) accounts with the same employee number are found, the _create_ lifecycle action fails.
+
+### Username must be unique in Ysis
+
+The attribute Username must also be unique in Ysis (active, inactive, and archived).
+
+### Groups: locations and wards
+
+Locations and wards are available as groups. Every ward has two groups:
+
+| Group                              | Meaning                                                                 |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| `<ward> (<location>) - linked`     | The user works on the ward. A linked user always has access to the ward |
+| `<ward> (<location>) - authorized` | The user has access to the ward                                         |
+
+- Granting an _authorized_ group turns on the setting `Autorisaties inperken per afdeling` for the user in Ysis. The user then only has access to the linked and authorized wards.
+- Ysis processes a change of the members of a group asynchronously. A successful action in HelloID means that Ysis accepted the request. The change is applied a few seconds later.
+- The rules of Ysis for wards apply. A change that Ysis refuses, for example removing the only doctor of a ward that has patients, is accepted by the API but not applied. HelloID cannot detect this.
+- An account with the discipline `ADMINISTRATIVE` cannot be assigned to a ward. The grant action fails for these accounts.
+- Groups cannot be created, renamed or deleted by HelloID. They are managed in Ysis.
+- When the location and ward data is temporarily unavailable, Ysis responds with a `503`. The import script retries the request. For other actions, HelloID retries the action in the next run.
 
 ### Conditional event for notification when discipline changes
 
-A conditional event needs to be set up based on changes of the discipline. On this event a notification can be configured to send an e-mail to the Ysis-administrator.
+The discipline of an existing account cannot be changed. Set up a custom event on the field `Discipline`, with a notification to the Ysis administrator.
 
 > [!TIP]
-> How to configure:
-> 1. Make sure `Discipline` is added in the field mapping.
-> 2. Go to Business Custom events, create a new custom event. Select the Ysis connector, action `Account update` and add a condition with field `Discipline` is updated.
-> 3. Go to Notifications Configuration, create a new notification. Select your Ysis custom event. Import the [_conditional-notification.mjml_](./assets/ConditionalNotification.mjml) template.
->
-> _For more information custom events, please refer to our [documentation](https://docs.helloid.com/en/provisioning/notifications--provisioning-/custom-notification-events--conditional-notifications-.html) pages_.
-
-### Fields "Beroep" and "Opmerking" are cleared
-
-When updating an account, the fields "Beroep" and "Opmerking" cannot be set and are instead cleared in Ysis. We have opened a support ticket with Ysis and will provide updates on this issue as more information becomes available.
+> The configuration steps and the Dutch and English email templates are available in [assets/discipline-change](./assets/discipline-change/README.md).
 
 ### End date must be cleared
 
 Existing end dates must be cleared for [active] accounts. When HelloID manages the person card in Ysis, it is blocked on the contract's end date. The existing end date in Ysis cannot be modified via the Ysis web service. Ysis automatically blocks individuals whose end date has passed in Ysis, even if HelloID has reactivated the person.
 
-### Username must be unique in Ysis
-
-The attribute Username must also be unique in Ysis (active, inactive, and archived)
-
 ### If the emailaddress is changed, a notification is send to the end user
 
-If the value in the attribute Email is changed, a notification is send to the end user. This also happens when changing the emailaddress in the test environment.
+> [!WARNING]
+> If the value in the attribute Email is changed, Ysis sends an activation email to the end user. This also happens when only the case changes (for example `J.Jansen@` to `j.jansen@`), and also in the test environment.
 
 ## Development resources
 
@@ -190,11 +250,14 @@ If the value in the attribute Email is changed, a notification is send to the en
 
 The HelloID connector uses the API endpoints listed in the table below.
 
-| Endpoint                 | Method                 | Description                                                                     |
-| ------------------------ | ---------------------- | ------------------------------------------------------------------------------- |
-| /oauth/token             | POST                   | Generate an authorization token (relative to `AuthUrl`)                         |
-| /gm/api/um/scim/v2/users | GET, POST, PUT, DELETE | Search, create, update an account; assign or remove modules or roles to account |
-| /gm/api/um/scim/v2/roles | GET                    | Get role data; default roles and custom roles                                   |
+| Endpoint                       | Method             | Description                                                                                      |
+| ------------------------------ | ------------------ | ------------------------------------------------------------------------------------------------ |
+| {AuthUrl}/oauth/token          | POST               | Generate an authorization token                                                                  |
+| /gm/api/um/scim/v3/users       | GET, POST          | Search accounts (optionally including archived accounts), create or reactivate an account        |
+| /gm/api/um/scim/v3/users/{id}  | GET, PATCH, DELETE | Get, update, enable, disable or archive an account; add or remove modules or roles of an account |
+| /gm/api/um/scim/v3/roles       | GET                | Get role data; default roles and custom roles                                                    |
+| /gm/api/um/scim/v3/Groups      | GET                | Get the groups (wards)                                                                           |
+| /gm/api/um/scim/v3/Groups/{id} | GET, PATCH         | Get the members of a group; add or remove a member of a group                                    |
 
 ### API documentation
 

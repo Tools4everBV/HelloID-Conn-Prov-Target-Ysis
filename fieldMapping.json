@@ -3,6 +3,7 @@
   "MappingFields": [
     {
       "Name": "GivenName",
+      "Description": "[Required] SCIM name.givenName. Maximum 80 characters",
       "Type": "Text",
       "MappingActions": [
         {
@@ -19,6 +20,7 @@
     },
     {
       "Name": "Password",
+      "Description": "Only used for Create. When not provided, Ysis generates a password. Minimum 12 and maximum 64 characters, '/' and backslash are not allowed",
       "Type": "Text",
       "MappingActions": [
         {
@@ -34,6 +36,7 @@
     },
     {
       "Name": "EmployeeNumber",
+      "Description": "[Required] SCIM enterprise extension employeeNumber. Maximum 20 characters, must be unique",
       "Type": "Text",
       "MappingActions": [
         {
@@ -50,6 +53,7 @@
     },
     {
       "Name": "Discipline",
+      "Description": "[Required] Calculated in the create script based on the discipline mapping (CSV). Immutable in Ysis. Used in Update to trigger notification.",
       "Type": "Text",
       "MappingActions": [
         {
@@ -66,6 +70,7 @@
     },
     {
       "Name": "Position",
+      "Description": "SCIM Ysis extension position. Maximum 255 characters",
       "Type": "Text",
       "MappingActions": [
         {
@@ -82,6 +87,7 @@
     },
     {
       "Name": "Infix",
+      "Description": "SCIM name.infix (middle name)",
       "Type": "Text",
       "MappingActions": [
         {
@@ -90,7 +96,7 @@
             "Update"
           ],
           "MappingMode": "Complex",
-          "Value": "\"function generateMiddleName() {\\r\\n \\r\\n \\r\\n    let middleName = Person.Name.FamilyNamePrefix;\\r\\n    let middleNamePartner = Person.Name.FamilyNamePartnerPrefix;\\r\\n    \\r\\n    let nameFormatted = \\\"\\\";\\r\\n \\r\\n    switch(Person.Name.Convention) {\\r\\n    case \\\"B\\\":\\r\\n    case \\\"BP\\\":\\r\\n        if (typeof middleName !== 'undefined' && middleName) { nameFormatted = middleName }\\r\\n        break;\\r\\n    case \\\"P\\\":\\r\\n    case \\\"PB\\\":\\r\\n        if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { nameFormatted = middleNamePartner  }\\r\\n        break;    \\r\\n    default:\\r\\n        if (typeof middleName !== 'undefined' && middleName) { nameFormatted = middleName  }\\r\\n        break;\\r\\n    }\\r\\n    nameFormatted = nameFormatted.trim();\\r\\n \\r\\nreturn nameFormatted;\\r\\n}\\r\\ngenerateMiddleName()\"",
+          "Value": "\"function generateMiddleName() {\\r\\n    let middleName = Person.Name.FamilyNamePrefix;\\r\\n    let middleNamePartner = Person.Name.FamilyNamePartnerPrefix;\\r\\n    let nameFormatted = \\\"\\\";\\r\\n \\r\\n    switch(Person.Name.Convention) {\\r\\n    case \\\"P\\\":\\r\\n    case \\\"PB\\\":\\r\\n        if (typeof middleNamePartner !== 'undefined' && middleNamePartner) { nameFormatted = middleNamePartner  }\\r\\n        break; \\r\\n    default:\\r\\n        if (typeof middleName !== 'undefined' && middleName) { nameFormatted = middleName  }\\r\\n        break;\\r\\n    }\\r\\n    nameFormatted = nameFormatted.trim();\\r\\n \\r\\nreturn nameFormatted;\\r\\n}\\r\\ngenerateMiddleName()\"",
           "UsedInNotifications": false,
           "StoreInAccountData": false
         }
@@ -98,6 +104,7 @@
     },
     {
       "Name": "FamilyName",
+      "Description": "[Required] SCIM name.familyName. Maximum 100 characters",
       "Type": "Text",
       "MappingActions": [
         {
@@ -114,6 +121,7 @@
     },
     {
       "Name": "Initials",
+      "Description": "[Required] SCIM Ysis extension initials. Maximum 10 characters. Does not need to be unique",
       "Type": "Text",
       "MappingActions": [
         {
@@ -130,6 +138,7 @@
     },
     {
       "Name": "Gender",
+      "Description": "SCIM gender. Allowed values: UNKNOWN, MALE, FEMALE. Defaults to UNKNOWN. Always return UNKNOWN instead of an empty value, otherwise every update sends an unnecessary change",
       "Type": "Text",
       "MappingActions": [
         {
@@ -146,6 +155,7 @@
     },
     {
       "Name": "UserName",
+      "Description": "[Required] SCIM userName. Maximum 40 characters",
       "Type": "Text",
       "MappingActions": [
         {
@@ -154,7 +164,7 @@
             "Update"
           ],
           "MappingMode": "Complex",
-          "Value": "\"//YSIS only accepts one e-mailadress\\r\\nfunction GetMailAddress(){   \\r\\n\\r\\n    let mail = \\\"\\\"    \\r\\n    \\r\\n    if(typeof Person.Accounts.MicrosoftActiveDirectory.mail !== 'undefined' && Person.Accounts.MicrosoftActiveDirectory.mail) {        \\r\\n        mail = Person.Accounts.MicrosoftActiveDirectory.mail\\r\\n    }   \\r\\n    \\r\\n    return mail\\r\\n}\\r\\nGetMailAddress()\"",
+          "Value": "\"function GetUserName(){   \\r\\n    let userName = \\\"\\\"\\r\\n    \\r\\n    if(typeof Person.Accounts.MicrosoftActiveDirectory.userPrincipalName !== 'undefined' && Person.Accounts.MicrosoftActiveDirectory.userPrincipalName) {        \\r\\n        userName = Person.Accounts.MicrosoftActiveDirectory.userPrincipalName\\r\\n    }\\r\\n    \\r\\n    return userName\\r\\n}\\r\\nGetUserName()\"",
           "UsedInNotifications": true,
           "StoreInAccountData": false
         },
@@ -171,6 +181,7 @@
     },
     {
       "Name": "YsisInitials",
+      "Description": "[Required] Must be marked as unique (uniqueness check script). Alphanumeric, maximum 10 characters. Immutable in Ysis, therefore only mapped for Create",
       "Type": "Text",
       "MappingActions": [
         {
@@ -178,7 +189,7 @@
             "Create"
           ],
           "MappingMode": "Complex",
-          "Value": "\"// Please enter the mapping logic to generate the Ysis initials.\\r\\nfunction capitalizeFirstLetter(string) {\\r\\n    return string.charAt(0).toUpperCase() + string.slice(1);\\r\\n}\\r\\n\\r\\nfunction ysisInitials() {\\r\\n\\tlet firstName = Person.Name.NickName;\\r\\n\\tlet lastName = Person.Name.FamilyName;\\r\\n    firstName = capitalizeFirstLetter(firstName)\\r\\n    lastName = capitalizeFirstLetter(lastName)\\r\\n    //let ysisInitials = firstName.trim().padEnd(2,'X').substring(0,2) + lastName.trim().padEnd(3,'X').substring(0,3);\\r\\n    let ysisInitials = lastName.trim().padEnd(2,'x').substring(0,2) + firstName.trim().padEnd(2,'x').substring(0,2)\\r\\n    \\r\\n    //Remove diacritical chars\\r\\n\\tysisInitials = deleteDiacriticalMarks(ysisInitials); \\r\\n    //return ysisInitials.toUpperCase();\\r\\n    return ysisInitials\\r\\n}\\r\\nysisInitials();\"",
+          "Value": "\"// Generates the Ysis initials (uppercase): first two characters of the last name + first two characters of the nickname.\\r\\n// When the value is not unique (Iteration > 0), the next character(s) of the nickname are added. When the nickname has no more characters, a number is added, starting at 1.\\r\\n// The uniqueness is determined by the uniqueness check script, so this field must be marked as unique.\\r\\n// The maximum length of the Ysis initials is 10 characters.\\r\\n//\\r\\n// Example: Janine van den Boele (nickname Janine, last name Boele; the prefix \\\"van den\\\" is not used)\\r\\n//   Iteration 0: BOJA\\r\\n//   Iteration 1: BOJAN\\r\\n//   Iteration 2: BOJANI\\r\\n//   Iteration 3: BOJANIN\\r\\n//   Iteration 4: BOJANINE (no more characters in the nickname)\\r\\n//   Iteration 5: BOJA1\\r\\n//   Iteration 6: BOJA2\\r\\nfunction ysisInitials() {\\r\\n    let firstName = Person.Name.NickName.trim();\\r\\n    let lastName = Person.Name.FamilyName.trim();\\r\\n\\r\\n    let ysisInitials = lastName.padEnd(2, 'x').substring(0, 2) + firstName.padEnd(2, 'x').substring(0, 2);\\r\\n    let suffix = '';\\r\\n    if (Iteration > 0) {\\r\\n        // Number of extra nickname characters that can be added (maximum 6, so the total stays within 10 characters)\\r\\n        let extraCharacters = Math.min(Math.max(firstName.length - 2, 0), 6);\\r\\n        if (Iteration <= extraCharacters) {\\r\\n            ysisInitials = ysisInitials + firstName.substring(2, 2 + Iteration);\\r\\n        } else {\\r\\n            // Numbering always starts at 1\\r\\n            suffix = (Iteration - extraCharacters).toString();\\r\\n        }\\r\\n    }\\r\\n\\r\\n    // Remove diacritical chars\\r\\n    ysisInitials = deleteDiacriticalMarks(ysisInitials + suffix);\\r\\n    return ysisInitials.toUpperCase();\\r\\n}\\r\\nysisInitials();\"",
           "UsedInNotifications": true,
           "StoreInAccountData": true
         },
@@ -196,7 +207,7 @@
     },
     {
       "Name": "AgbCode",
-      "Description": "",
+      "Description": "SCIM Ysis extension agbCode. Numeric, 8 characters",
       "Type": "Text",
       "MappingActions": [
         {
@@ -213,7 +224,7 @@
     },
     {
       "Name": "BigNumber",
-      "Description": "",
+      "Description": "SCIM Ysis extension bigNumber. Maximum 11 characters, must be unique",
       "Type": "Text",
       "MappingActions": [
         {
@@ -230,6 +241,7 @@
     },
     {
       "Name": "Email",
+      "Description": "SCIM emails (type work, primary). WARNING: when the value changes, Ysis sends an activation email to the end user. This also happens when only the case changes (for example J.Jansen@ to j.jansen@)",
       "Type": "Text",
       "MappingActions": [
         {
@@ -238,7 +250,7 @@
             "Update"
           ],
           "MappingMode": "Complex",
-          "Value": "\"//YSIS only accepts one e-mailadress\\r\\nfunction GetMailAddresses(){   \\r\\n\\r\\n    let mail = \\\"\\\"    \\r\\n    \\r\\n    if(typeof Person.Accounts.MicrosoftActiveDirectory.mail !== 'undefined' && Person.Accounts.MicrosoftActiveDirectory.mail) {        \\r\\n        mail = Person.Accounts.MicrosoftActiveDirectory.mail\\r\\n    }   \\r\\n    \\r\\n    return mail\\r\\n}\\r\\nGetMailAddresses()\"",
+          "Value": "\"function GetMailAddresses(){\\r\\n    let mail = \\\"\\\"\\r\\n\\r\\n    if(typeof Person.Accounts.MicrosoftActiveDirectory.mail !== 'undefined' && Person.Accounts.MicrosoftActiveDirectory.mail) {        \\r\\n        mail = Person.Accounts.MicrosoftActiveDirectory.mail\\r\\n    }\\r\\n    \\r\\n    return mail\\r\\n}\\r\\nGetMailAddresses()\"",
           "UsedInNotifications": false,
           "StoreInAccountData": false
         }
@@ -246,7 +258,7 @@
     },
     {
       "Name": "WorkPhone",
-      "Description": "",
+      "Description": "SCIM phoneNumbers (type work)",
       "Type": "Text",
       "MappingActions": [
         {
@@ -254,8 +266,8 @@
             "Create",
             "Update"
           ],
-          "MappingMode": "None",
-          "Value": "\"\"",
+          "MappingMode": "Field",
+          "Value": "\"Person.Contact.Business.Phone.Fixed\"",
           "UsedInNotifications": false,
           "StoreInAccountData": false
         }
@@ -263,7 +275,7 @@
     },
     {
       "Name": "MobilePhone",
-      "Description": "",
+      "Description": "SCIM phoneNumbers (type mobile)",
       "Type": "Text",
       "MappingActions": [
         {
@@ -271,8 +283,8 @@
             "Create",
             "Update"
           ],
-          "MappingMode": "None",
-          "Value": "\"\"",
+          "MappingMode": "Field",
+          "Value": "\"Person.Contact.Business.Phone.Mobile\"",
           "UsedInNotifications": false,
           "StoreInAccountData": false
         }
@@ -280,7 +292,7 @@
     },
     {
       "Name": "exportTimelineEvents",
-      "Description": "",
+      "Description": "SCIM exportTimelineEvents. Show the status of the user's events on the calendar. Ysis accepts the text TRUE or FALSE",
       "Type": "Text",
       "MappingActions": [
         {
@@ -288,8 +300,8 @@
             "Create",
             "Update"
           ],
-          "MappingMode": "None",
-          "Value": "\"\"",
+          "MappingMode": "Fixed",
+          "Value": "\"FALSE\"",
           "UsedInNotifications": false,
           "StoreInAccountData": false
         }
@@ -297,7 +309,7 @@
     },
     {
       "Name": "id",
-      "Description": "",
+      "Description": "Ysis account id (read-only). Only used for account data and import, not sent to Ysis",
       "Type": "Text",
       "MappingActions": [
         {
@@ -313,5 +325,7 @@
       ]
     }
   ],
-  "UniqueFieldNames": []
+  "UniqueFieldNames": [
+    "YsisInitials"
+  ]
 }
