@@ -46,14 +46,21 @@ All notable changes to this project will be documented in this file. The format 
 - Module `MANAGEMENT`, this module is removed by Gerimedica
 - Configuration setting `UpdateUsernameOnDelete`, the username is always updated before archiving
 
-## [3.0.0] - 2026-07-24
+## [3.0.0] - 2026-12-17
 
 > [!WARNING]
 > **Version 3.0.0 introduces a breaking change in the authentication method with Ysis.**  
 > The authentication is migrated from CAS to Auth0.
 
+### Added
+- `AuthUrl` configuration setting for the Ysis authentication URL
+- Migration guide
+
 ### Changed
-- New SCIM Authentication Method
+- New SCIM Authentication Method: tokens are requested from `/oauth/token` on `AuthUrl` with the audience `gerimedica-ext`
+
+### Fixed
+- Uniqueness error detection in create also matches the `ysisInitials` message text used before Ysis 1.16
 
 ## [2.1.1] - 2026-08-14
 
