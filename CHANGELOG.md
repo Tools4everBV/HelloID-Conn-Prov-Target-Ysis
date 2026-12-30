@@ -37,7 +37,7 @@ All notable changes to this project will be documented in this file. The format 
 - When reactivating an archived account, fields that are not mapped keep the value of the archived account
 - The notification template is moved from `assets/ConditionalNotification.mjml` to `assets/discipline-change`
 - The permission import scripts are renamed from `importPermission.ps1` to `import.ps1`
-- The default value of `AuthUrl` is the production URL
+- `AuthUrl` is a dropdown with the production (default), acceptance and test URL
 
 ### Fixed
 - The create and update scripts no longer fail when `Position` is not mapped
